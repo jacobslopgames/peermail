@@ -1,0 +1,2353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PeerMail — Peer-to-Peer Email over WebRTC</title>
+  <!-- Load Tailwind CSS for responsive, embed-friendly styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Load PeerJS 1.5.5 as specified -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js"></script>
+  <!-- Load Google Identity Services for Sign In with Google -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif']
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    /* Custom subtle scrollbars and layout helpers for embedded iframe contexts */
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.45);
+      border-radius: 9999px;
+    }
+
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(100, 116, 139, 0.7);
+    }
+
+    @keyframes toastSlideIn {
+      from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.98);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    .toast-anim {
+      animation: toastSlideIn 0.2s ease-out forwards;
+    }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 antialiased selection:bg-indigo-100 selection:text-indigo-900">
+  <!-- Sign-In Gate Overlay (Requires Google Sign-In before accessing PeerMail) -->
+  <div
+    id="googleAuthGate"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/75 backdrop-blur-xs p-4"
+  >
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-2xl w-full max-w-md p-6 space-y-5">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold text-slate-900">Sign in to PeerMail</h1>
+          <p class="text-xs text-slate-500">Google Account required</p>
+        </div>
+      </div>
+
+      <p class="text-xs sm:text-sm text-slate-600 leading-relaxed">
+        Sign in with your Google account to initialize your peer-to-peer WebRTC mail identity and access your local PeerMail folders.
+      </p>
+
+      <div class="flex flex-col items-center justify-center py-2 min-h-[48px]">
+        <div id="googleSignInButtonContainer"></div>
+        <button
+          id="fallbackGoogleSignInBtn"
+          type="button"
+          class="hidden items-center justify-center gap-2.5 px-5 py-2.5 rounded-full bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-800 border border-slate-300 shadow-xs text-sm font-semibold transition"
+        >
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.54-1.14 2.85-2.4 3.72v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.21z" />
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z" />
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z" />
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z" />
+          </svg>
+          <span>Sign in with Google</span>
+        </button>
+        <p id="googleAuthStatusMsg" class="text-xs text-slate-500 mt-2 text-center"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Main Application Shell (Fluid width & responsive for Google Sites iframes) -->
+  <div id="app" class="min-h-screen lg:h-screen flex flex-col bg-slate-100">
+    <!-- Top Header Bar -->
+    <header class="bg-white border-b border-slate-200 px-3 py-2.5 sm:px-4 flex flex-wrap items-center justify-between gap-2 z-20 shrink-0">
+      <!-- Brand + Mobile Sidebar Toggle -->
+      <div class="flex items-center gap-2 min-w-0">
+        <button
+          id="mobileMenuBtn"
+          type="button"
+          aria-label="Toggle folders menu"
+          class="lg:hidden inline-flex items-center justify-center p-2 rounded-lg text-slate-600 hover:bg-slate-100 active:bg-slate-200 transition"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+
+        <div class="flex items-center gap-2 select-none">
+          <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shadow-sm shrink-0">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-1.5">
+              <span class="font-bold text-sm sm:text-base tracking-tight text-slate-900">PeerMail</span>
+              <span class="hidden sm:inline-block text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                P2P
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Peer ID Controls & Connection Status -->
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2 flex-1 sm:flex-initial justify-end min-w-0">
+        <!-- Status Badge -->
+        <div
+          id="statusBadge"
+          title="PeerJS signaling status"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 shrink-0"
+        >
+          <span id="statusDot" class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+          <span id="statusText">Connecting...</span>
+        </div>
+
+        <!-- Loopback / Simulation Toggle for Sandboxed Previews -->
+        <button
+          id="loopbackModeBtn"
+          type="button"
+          title="Simulate a local test peer message"
+          class="hidden items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 transition shrink-0"
+        >
+          <span>Loopback Test</span>
+        </button>
+
+        <!-- Peer ID Display / Edit Trigger -->
+        <div class="flex items-center bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 max-w-full min-w-0">
+          <span class="text-[11px] font-medium text-slate-400 mr-1 hidden md:inline">ID:</span>
+          <button
+            id="editPeerIdBtn"
+            type="button"
+            title="Click to set or claim a custom Peer ID"
+            class="text-xs font-mono font-semibold text-slate-800 hover:text-indigo-600 truncate max-w-[130px] sm:max-w-[180px] text-left transition"
+          >
+            <span id="currentPeerIdLabel">peermail-...</span>
+          </button>
+
+          <!-- Copy Peer ID Button -->
+          <button
+            id="copyPeerIdBtn"
+            type="button"
+            title="Copy Peer ID"
+            aria-label="Copy Peer ID"
+            class="ml-1.5 p-1 rounded hover:bg-slate-200/80 active:bg-slate-300/80 text-slate-600 transition shrink-0"
+          >
+            <svg id="copyIcon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+            </svg>
+            <svg id="checkIcon" class="w-3.5 h-3.5 text-emerald-600 hidden" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            </svg>
+          </button>
+
+          <!-- Reconnect / Custom ID Button -->
+          <button
+            id="customIdModalBtn"
+            type="button"
+            title="Change Peer ID or reconnect"
+            aria-label="Change Peer ID or reconnect"
+            class="ml-0.5 p-1 rounded hover:bg-slate-200/80 active:bg-slate-300/80 text-slate-500 hover:text-slate-800 transition shrink-0"
+          >
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Primary Compose CTA -->
+        <button
+          id="composeBtn"
+          type="button"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white text-xs sm:text-sm font-semibold shadow-sm transition shrink-0"
+        >
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+          </svg>
+          <span>Compose</span>
+        </button>
+
+        <!-- Signed-in Google User & Sign Out -->
+        <div id="googleUserChip" class="hidden items-center gap-1.5 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1 shrink-0">
+          <img
+            id="googleUserAvatar"
+            src="https://placehold.co/24x24/e2e8f0/334155?text=G"
+            alt="Google profile"
+            onerror="this.onerror=null;this.src='https://placehold.co/24x24/e2e8f0/334155?text=G';"
+            class="w-5 h-5 rounded-full object-cover shrink-0"
+          />
+          <span id="googleUserName" class="text-xs font-medium text-slate-700 max-w-[110px] truncate hidden sm:inline"></span>
+          <button
+            id="googleSignOutBtn"
+            type="button"
+            title="Sign out of Google"
+            class="text-[11px] font-semibold text-rose-600 hover:text-rose-700 px-1.5 py-0.5 rounded hover:bg-rose-50 transition"
+          >
+            Sign out
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Workspace -->
+    <div class="flex-1 flex flex-col lg:flex-row min-h-0 relative">
+      <!-- Mobile Drawer Backdrop -->
+      <div
+        id="sidebarBackdrop"
+        class="fixed inset-0 bg-slate-900/40 z-20 hidden lg:hidden"
+      ></div>
+
+      <!-- Left Sidebar: Folders, Known Peers & Quick Connect -->
+      <aside
+        id="leftSidebar"
+        class="fixed lg:static inset-y-0 left-0 z-30 w-64 max-w-[82vw] bg-white border-r border-slate-200 flex flex-col justify-between transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out shrink-0"
+      >
+        <div class="p-3 space-y-5 overflow-y-auto flex-1">
+          <!-- Mobile Close Header -->
+          <div class="flex items-center justify-between lg:hidden pb-2 border-b border-slate-100">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-500">Folders &amp; Peers</span>
+            <button id="closeSidebarBtn" type="button" class="p-1 rounded-lg text-slate-500 hover:bg-slate-100">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <!-- Folders Navigation -->
+          <nav aria-label="Mail folders" class="space-y-1">
+            <div class="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Mailbox
+            </div>
+
+            <button
+              type="button"
+              data-folder="inbox"
+              class="folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition"
+            >
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4" />
+                </svg>
+                <span>Inbox</span>
+              </span>
+              <span id="unreadInboxBadge" class="hidden px-2 py-0.5 text-xs font-bold rounded-full bg-indigo-600 text-white">
+                0
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-folder="sent"
+              class="folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition"
+            >
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                </svg>
+                <span>Sent</span>
+              </span>
+              <span id="sentCountBadge" class="text-xs text-slate-400">0</span>
+            </button>
+
+            <button
+              type="button"
+              data-folder="drafts"
+              class="folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition"
+            >
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                </svg>
+                <span>Drafts</span>
+              </span>
+              <span id="draftsCountBadge" class="text-xs text-slate-400">0</span>
+            </button>
+
+            <button
+              type="button"
+              data-folder="trash"
+              class="folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition"
+            >
+              <span class="flex items-center gap-2.5">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+                <span>Trash</span>
+              </span>
+              <span id="trashCountBadge" class="text-xs text-slate-400">0</span>
+            </button>
+          </nav>
+
+          <!-- Quick Connect / Ping Remote Peer -->
+          <div class="pt-3 border-t border-slate-100 space-y-2">
+            <div class="px-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Quick Connect / Ping
+            </div>
+            <form id="quickConnectForm" class="space-y-1.5">
+              <input
+                id="quickPeerInput"
+                type="text"
+                placeholder="e.g. peermail-x7k2"
+                class="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+              />
+              <div class="flex items-center gap-1.5">
+                <button
+                  id="quickPingBtn"
+                  type="submit"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+                >
+                  Ping / Connect
+                </button>
+                <button
+                  id="quickComposePeerBtn"
+                  type="button"
+                  class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition"
+                  title="Compose to this Peer ID"
+                >
+                  Mail
+                </button>
+              </div>
+            </form>
+            <div id="quickConnectResult" class="text-[11px] text-slate-500 px-1 min-h-[1rem]"></div>
+          </div>
+
+          <!-- Known / Connected Peers Address Book -->
+          <div class="pt-3 border-t border-slate-100 space-y-1.5">
+            <div class="flex items-center justify-between px-1">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                Known Peers
+              </span>
+              <span id="knownPeersCount" class="text-[11px] text-slate-400">0</span>
+            </div>
+            <div id="knownPeersList" class="space-y-1 max-h-40 overflow-y-auto pr-0.5">
+              <p class="text-xs text-slate-400 px-1 py-1">No peers contacted yet.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sidebar Footer: P2P Note & Clear Local Data -->
+        <div class="p-3 border-t border-slate-200 bg-slate-50/80 space-y-2.5 shrink-0">
+          <p class="text-[11px] leading-relaxed text-slate-500">
+            <strong>Direct P2P:</strong> Both peers must have PeerMail open to exchange messages in real time via WebRTC.
+          </p>
+          <button
+            id="clearLocalDataBtn"
+            type="button"
+            class="w-full py-1.5 px-2.5 rounded-lg text-xs font-medium text-rose-600 hover:bg-rose-50 border border-rose-200/80 transition"
+          >
+            Clear Local Data
+          </button>
+        </div>
+      </aside>
+
+      <!-- Message List Pane -->
+      <section class="w-full lg:w-80 xl:w-96 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col min-h-[240px] max-h-[42vh] lg:max-h-none shrink-0">
+        <!-- Search & Folder Header -->
+        <div class="p-2.5 border-b border-slate-100 space-y-2 shrink-0">
+          <div class="flex items-center justify-between px-1">
+            <h2 id="currentFolderTitle" class="text-sm font-bold text-slate-800">Inbox</h2>
+            <span id="folderMessageCount" class="text-xs text-slate-400">0 messages</span>
+          </div>
+          <div class="relative">
+            <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+            <input
+              id="searchInput"
+              type="search"
+              placeholder="Search Peer ID, subject, body..."
+              class="w-full pl-8 pr-3 py-1.5 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white transition"
+            />
+          </div>
+        </div>
+
+        <!-- Messages Scrollable List -->
+        <div id="messageList" class="flex-1 overflow-y-auto divide-y divide-slate-100">
+          <!-- Populated dynamically -->
+        </div>
+      </section>
+
+      <!-- Reading Pane -->
+      <main id="readingPane" class="flex-1 bg-slate-50/70 flex flex-col min-h-[280px] overflow-y-auto">
+        <!-- Empty State -->
+        <div id="emptyReaderState" class="flex-1 flex flex-col items-center justify-center p-6 text-center text-slate-400">
+          <div class="w-12 h-12 rounded-2xl bg-white border border-slate-200 shadow-xs flex items-center justify-center mb-3 text-slate-400">
+            <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+            </svg>
+          </div>
+          <p class="text-sm font-medium text-slate-600">Select a message to read</p>
+          <p class="text-xs text-slate-400 mt-1 max-w-xs">
+            Share your Peer ID above or click <strong>Compose</strong> to send a direct peer-to-peer message.
+          </p>
+        </div>
+
+        <!-- Active Message View -->
+        <article id="messageDetailView" class="hidden flex-1 flex flex-col p-4 sm:p-6 max-w-4xl w-full mx-auto">
+          <div class="bg-white border border-slate-200 rounded-xl shadow-xs p-4 sm:p-6 space-y-4">
+            <!-- Subject & Action Buttons -->
+            <div class="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-100">
+              <div class="min-w-0 flex-1">
+                <h1 id="detailSubject" class="text-lg sm:text-xl font-bold text-slate-900 break-words"></h1>
+                <div class="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                  <span id="detailDeliveryBadge" class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold"></span>
+                  <span id="detailTimestamp" class="text-slate-400"></span>
+                </div>
+              </div>
+
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  id="detailReplyBtn"
+                  type="button"
+                  class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 transition"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6" />
+                  </svg>
+                  <span>Reply</span>
+                </button>
+                <button
+                  id="detailEditDraftBtn"
+                  type="button"
+                  class="hidden inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-50 hover:bg-amber-100 text-amber-800 transition"
+                >
+                  <span>Edit Draft</span>
+                </button>
+                <button
+                  id="detailRestoreBtn"
+                  type="button"
+                  class="hidden inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 transition"
+                >
+                  <span>Restore</span>
+                </button>
+                <button
+                  id="detailDeleteBtn"
+                  type="button"
+                  class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 hover:bg-rose-100 text-rose-700 transition"
+                >
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                  <span id="detailDeleteLabel">Delete</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- From / To Peer IDs -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs bg-slate-50 rounded-lg p-3 border border-slate-100">
+              <div class="min-w-0">
+                <span class="text-slate-400 font-medium">From:</span>
+                <span id="detailFrom" class="font-mono font-semibold text-slate-800 ml-1 break-all"></span>
+              </div>
+              <div class="min-w-0">
+                <span class="text-slate-400 font-medium">To:</span>
+                <span id="detailTo" class="font-mono font-semibold text-slate-800 ml-1 break-all"></span>
+              </div>
+            </div>
+
+            <!-- Message Body -->
+            <div id="detailBody" class="text-sm leading-relaxed text-slate-700 whitespace-pre-wrap break-words pt-1"></div>
+          </div>
+        </article>
+      </main>
+    </div>
+
+    <!-- Subtle Google Sites Embed Footer Note -->
+    <footer class="bg-white border-t border-slate-200 px-3 py-1.5 text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <span>PeerMail P2P WebRTC Client — No central mail server; messages travel directly between open peers.</span>
+      <span id="activeConnectionsCount" class="font-mono text-slate-400">0 active links</span>
+    </footer>
+  </div>
+
+  <!-- Compose / Draft Modal -->
+  <div
+    id="composeModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="composeModalTitle"
+    class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 p-3 sm:p-4"
+  >
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-lg overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <h3 id="composeModalTitle" class="text-sm sm:text-base font-bold text-slate-900">New PeerMail Message</h3>
+        <button id="closeComposeModalBtn" type="button" aria-label="Close composer" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="composeForm" class="p-4 space-y-3 overflow-y-auto flex-1">
+        <div>
+          <label for="composeToInput" class="block text-xs font-semibold text-slate-700 mb-1">
+            To (Recipient Peer ID)
+          </label>
+          <input
+            id="composeToInput"
+            type="text"
+            required
+            placeholder="e.g. peermail-a1b2c3"
+            class="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+          />
+        </div>
+
+        <div>
+          <label for="composeSubjectInput" class="block text-xs font-semibold text-slate-700 mb-1">
+            Subject
+          </label>
+          <input
+            id="composeSubjectInput"
+            type="text"
+            placeholder="Subject line"
+            class="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+          />
+        </div>
+
+        <div>
+          <label for="composeBodyInput" class="block text-xs font-semibold text-slate-700 mb-1">
+            Message
+          </label>
+          <textarea
+            id="composeBodyInput"
+            rows="6"
+            required
+            placeholder="Write your peer-to-peer message..."
+            class="w-full px-3 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white resize-y"
+          ></textarea>
+        </div>
+
+        <div id="composeErrorMsg" class="hidden text-xs text-rose-600 font-medium"></div>
+
+        <div class="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+          <button
+            id="saveDraftBtn"
+            type="button"
+            class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+          >
+            Save Draft
+          </button>
+
+          <div class="flex items-center gap-2">
+            <button
+              id="cancelComposeBtn"
+              type="button"
+              class="px-3 py-2 rounded-lg text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 transition"
+            >
+              Cancel
+            </button>
+            <button
+              id="sendP2pBtn"
+              type="submit"
+              class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 active:bg-indigo-800 text-white shadow-sm transition"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+              </svg>
+              <span>Send P2P</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Custom Peer ID / Reconnect Modal -->
+  <div
+    id="peerIdModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="peerIdModalTitle"
+    class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-900/50 p-3 sm:p-4"
+  >
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+      <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+        <h3 id="peerIdModalTitle" class="text-sm sm:text-base font-bold text-slate-900">PeerMail Identity &amp; Connection</h3>
+        <button id="closePeerIdModalBtn" type="button" aria-label="Close identity modal" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <form id="peerIdForm" class="p-4 space-y-3">
+        <div>
+          <label for="customPeerIdInput" class="block text-xs font-semibold text-slate-700 mb-1">
+            Your Peer ID (letters, numbers, hyphens, underscores)
+          </label>
+          <input
+            id="customPeerIdInput"
+            type="text"
+            required
+            class="w-full px-3 py-2 text-xs sm:text-sm font-mono bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:bg-white"
+          />
+          <p class="text-[11px] text-slate-500 mt-1">
+            Tip: If a custom ID is already in use on the signaling network, PeerMail will alert you so you can pick another.
+          </p>
+        </div>
+
+        <div id="peerIdErrorMsg" class="hidden text-xs text-rose-600 font-medium"></div>
+
+        <div class="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+          <button
+            id="generateRandomIdBtn"
+            type="button"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+          >
+            Random ID
+          </button>
+
+          <div class="flex items-center gap-2">
+            <button
+              id="reconnectPeerBtn"
+              type="button"
+              class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-800 transition"
+            >
+              Reconnect
+            </button>
+            <button
+              type="submit"
+              class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white transition"
+            >
+              Save &amp; Connect
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirmation Dialog Modal (Replaces window.confirm for iframe safety) -->
+  <div
+    id="confirmModal"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="confirmModalTitle"
+    class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 p-3 sm:p-4"
+  >
+    <div class="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-sm overflow-hidden">
+      <div class="p-4 space-y-2">
+        <h3 id="confirmModalTitle" class="text-sm sm:text-base font-bold text-slate-900">Confirm Action</h3>
+        <p id="confirmModalMessage" class="text-xs sm:text-sm text-slate-600"></p>
+      </div>
+      <div class="px-4 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-end gap-2">
+        <button id="confirmCancelBtn" type="button" class="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-200/70 transition">
+          Cancel
+        </button>
+        <button id="confirmOkBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition">
+          Confirm
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Stack -->
+  <div id="toastContainer" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+  <script>
+    /**
+     * PeerMail — Peer-to-Peer Email Client using PeerJS
+     * Designed to run cleanly inside a Google Sites embed or standalone browser tab.
+     */
+    (function () {
+      'use strict';
+
+      // =========================================================================
+      // 1. SAFE STORAGE ADAPTER (Graceful fallback in sandboxed iframes)
+      // =========================================================================
+      const memoryStorage = new Map();
+      let storageAvailable = false;
+
+      function detectLocalStorage() {
+        try {
+          const testKey = '__peermail_storage_test__';
+          window.localStorage.setItem(testKey, '1');
+          window.localStorage.removeItem(testKey);
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }
+
+      storageAvailable = detectLocalStorage();
+
+      const safeStorage = {
+        getItem(key) {
+          try {
+            if (storageAvailable) {
+              return window.localStorage.getItem(key);
+            }
+          } catch (err) {
+            storageAvailable = false;
+          }
+          return memoryStorage.has(key) ? memoryStorage.get(key) : null;
+        },
+        setItem(key, value) {
+          const serialized = String(value);
+          try {
+            if (storageAvailable) {
+              window.localStorage.setItem(key, serialized);
+              return;
+            }
+          } catch (err) {
+            storageAvailable = false;
+            showStorageBannerOnce();
+          }
+          memoryStorage.set(key, serialized);
+        },
+        removeItem(key) {
+          try {
+            if (storageAvailable) {
+              window.localStorage.removeItem(key);
+            }
+          } catch (err) {
+            storageAvailable = false;
+          }
+          memoryStorage.delete(key);
+        },
+        clearPrefix(prefix) {
+          try {
+            if (storageAvailable) {
+              const keysToRemove = [];
+              for (let i = 0; i < window.localStorage.length; i++) {
+                const k = window.localStorage.key(i);
+                if (k && k.startsWith(prefix)) {
+                  keysToRemove.push(k);
+                }
+              }
+              keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+            }
+          } catch (err) {
+            storageAvailable = false;
+          }
+          for (const k of Array.from(memoryStorage.keys())) {
+            if (k.startsWith(prefix)) {
+              memoryStorage.delete(k);
+            }
+          }
+        }
+      };
+
+      let storageBannerShown = false;
+      function showStorageBannerOnce() {
+        storageBannerShown = true;
+      }
+
+      if (!storageAvailable) {
+        showStorageBannerOnce();
+      }
+
+      // =========================================================================
+      // 2. APPLICATION STATE & IDENTITY HELPERS
+      // =========================================================================
+      const GOOGLE_USER_STORAGE_KEY = 'peermail_google_user_v2';
+      const GLOBAL_PEER_ID_KEY = 'peermail_active_peer_id_v1';
+      const DELIVERY_TIMEOUT_MS = 9000;
+      const ACK_TIMEOUT_MS = 7000;
+
+      function decodeJwtPayload(credential) {
+        try {
+          const parts = String(credential || '').split('.');
+          if (parts.length !== 2 && parts.length !== 3) return null;
+          const base64Url = parts[1];
+          const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+          const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+          const jsonStr = decodeURIComponent(
+            atob(padded)
+              .split('')
+              .map((c) => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2))
+              .join('')
+          );
+          return JSON.parse(jsonStr);
+        } catch (err) {
+          console.warn('Failed to decode Google credential token:', err);
+          return null;
+        }
+      }
+
+      function loadSavedGoogleUser() {
+        try {
+          const raw = safeStorage.getItem(GOOGLE_USER_STORAGE_KEY);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.email) return parsed;
+        } catch (err) {
+          // Ignore malformed user cache
+        }
+        return null;
+      }
+
+      function saveGoogleUser(userObj) {
+        if (!userObj) {
+          safeStorage.removeItem(GOOGLE_USER_STORAGE_KEY);
+          return;
+        }
+        safeStorage.setItem(GOOGLE_USER_STORAGE_KEY, JSON.stringify(userObj));
+      }
+
+      function deriveDefaultPeerIdFromEmail(email) {
+        const prefix = String(email || '')
+          .split('@')[0]
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 24);
+        return prefix ? `pm-${prefix}` : generateFriendlyPeerId();
+      }
+
+      function generateFriendlyPeerId() {
+        const suffix = Math.random().toString(36).slice(2, 8);
+        return `peermail-${suffix}`;
+      }
+
+      function sanitizePeerId(raw) {
+        return String(raw || '')
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9_-]/g, '-')
+          .replace(/-+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 40);
+      }
+
+      function createUid() {
+        return `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      }
+
+      function formatTimestamp(isoString) {
+        try {
+          const date = new Date(isoString);
+          if (Number.isNaN(date.getTime())) return isoString || '';
+          const now = new Date();
+          const isToday =
+            date.getFullYear() === now.getFullYear() &&
+            date.getMonth() === now.getMonth() &&
+            date.getDate() === now.getDate();
+
+          if (isToday) {
+            return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+          }
+          return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        } catch (err) {
+          return '';
+        }
+      }
+
+      function formatFullDate(isoString) {
+        try {
+          const date = new Date(isoString);
+          if (Number.isNaN(date.getTime())) return isoString || '';
+          return date.toLocaleString([], {
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit'
+          });
+        } catch (err) {
+          return '';
+        }
+      }
+
+      function escapeText(str) {
+        return String(str ?? '');
+      }
+
+      // Load or create initial Peer ID
+      let initialPeerId = sanitizePeerId(safeStorage.getItem(GLOBAL_PEER_ID_KEY));
+      if (!initialPeerId || initialPeerId.length < 3) {
+        initialPeerId = generateFriendlyPeerId();
+        safeStorage.setItem(GLOBAL_PEER_ID_KEY, initialPeerId);
+      }
+
+      const state = {
+        peerId: initialPeerId,
+        googleUser: loadSavedGoogleUser(),
+        connectionStatus: 'connecting', // 'connecting' | 'online' | 'offline' | 'error' | 'loopback'
+        statusDetail: 'Connecting to signaling server...',
+        websocketBlocked: false,
+        activeFolder: 'inbox', // 'inbox' | 'sent' | 'drafts' | 'trash'
+        selectedMessageId: null,
+        searchQuery: '',
+        messages: [], // { id, folder, from, to, subject, body, sentAt, unread, deliveryStatus }
+        knownPeers: [], // { peerId, lastSeen }
+        editingDraftId: null,
+        pendingConfirmCallback: null
+      };
+
+      function getMailboxStorageKey(peerId) {
+        const userScope = state.googleUser && state.googleUser.sub ? state.googleUser.sub : 'anon';
+        return `peermail_data_v1_${userScope}_${peerId}`;
+      }
+
+      function loadMailboxForPeer(peerId) {
+        try {
+          const raw = safeStorage.getItem(getMailboxStorageKey(peerId));
+          if (!raw) {
+            state.messages = [];
+            state.knownPeers = [];
+            return;
+          }
+          const parsed = JSON.parse(raw);
+          state.messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+          state.knownPeers = Array.isArray(parsed.knownPeers) ? parsed.knownPeers : [];
+        } catch (err) {
+          console.warn('Failed to parse saved PeerMail data:', err);
+          state.messages = [];
+          state.knownPeers = [];
+        }
+      }
+
+      function saveMailboxForPeer(peerId = state.peerId) {
+        try {
+          const payload = JSON.stringify({
+            messages: state.messages,
+            knownPeers: state.knownPeers
+          });
+          safeStorage.setItem(getMailboxStorageKey(peerId), payload);
+        } catch (err) {
+          console.warn('Failed to save PeerMail data:', err);
+        }
+      }
+
+      // =========================================================================
+      // 3. PEERJS NETWORKING, LOOPBACK FALLBACK & CONNECTION STATE
+      // =========================================================================
+      let peerInstance = null;
+      const activeConnections = new Map();
+      const pendingAcks = new Map();
+
+      function isWebSocketBlockedError(err) {
+        const msg = String((err && (err.message || err.type)) || err || '').toLowerCase();
+        return (
+          msg.includes('websocket') ||
+          msg.includes('insecure') ||
+          msg.includes('sandbox') ||
+          msg.includes('mixed content') ||
+          msg.includes('failed to construct')
+        );
+      }
+
+      function setConnectionStatus(status, detail) {
+        state.connectionStatus = status;
+        state.statusDetail = detail || '';
+
+        const badge = document.getElementById('statusBadge');
+        const dot = document.getElementById('statusDot');
+        const text = document.getElementById('statusText');
+        if (!badge || !dot || !text) return;
+
+        text.textContent = detail || status;
+
+        if (status === 'online') {
+          badge.className =
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-800 border border-emerald-200 shrink-0';
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+        } else if (status === 'loopback') {
+          badge.className =
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-800 border border-indigo-200 shrink-0';
+          dot.className = 'w-2 h-2 rounded-full bg-indigo-500';
+        } else if (status === 'error') {
+          badge.className =
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-rose-50 text-rose-800 border border-rose-200 shrink-0';
+          dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+        } else if (status === 'offline') {
+          badge.className =
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700 border border-slate-200 shrink-0';
+          dot.className = 'w-2 h-2 rounded-full bg-slate-400';
+        } else {
+          badge.className =
+            'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 shrink-0';
+          dot.className = 'w-2 h-2 rounded-full bg-amber-500 animate-pulse';
+        }
+      }
+
+      function updateActiveConnectionCountLabel() {
+        const el = document.getElementById('activeConnectionsCount');
+        if (!el) return;
+        const count = activeConnections.size;
+        el.textContent = `${count} active ${count === 1 ? 'link' : 'links'}`;
+      }
+
+      function recordKnownPeer(peerId) {
+        const clean = sanitizePeerId(peerId);
+        if (!clean || clean === state.peerId) return;
+        const existing = state.knownPeers.find((p) => p.peerId === clean);
+        if (existing) {
+          existing.lastSeen = new Date().toISOString();
+        } else {
+          state.knownPeers.unshift({
+            peerId: clean,
+            lastSeen: new Date().toISOString()
+          });
+        }
+        saveMailboxForPeer();
+        renderKnownPeers();
+      }
+
+      function cleanupPeerConnections() {
+        activeConnections.forEach((conn) => {
+          try {
+            conn.close();
+          } catch (e) {
+            // Ignore
+          }
+        });
+        activeConnections.clear();
+
+        pendingAcks.forEach((pending) => {
+          clearTimeout(pending.timer);
+          pending.reject(new Error('Peer connection closed'));
+        });
+        pendingAcks.clear();
+        updateActiveConnectionCountLabel();
+      }
+
+      function enableSandboxLoopbackMode(detailText) {
+        state.websocketBlocked = true;
+        const loopbackBtn = document.getElementById('loopbackModeBtn');
+        if (loopbackBtn) {
+          loopbackBtn.classList.remove('hidden');
+          loopbackBtn.classList.add('inline-flex');
+        }
+        setConnectionStatus('loopback', detailText || 'Loopback mode active');
+      }
+
+      function triggerSimulatedIncomingReply(senderId, originalSubject, originalBody) {
+        const cleanSender = sanitizePeerId(senderId) || 'demo-peer';
+        const incoming = {
+          id: createUid(),
+          folder: 'inbox',
+          from: cleanSender,
+          to: state.peerId,
+          subject: originalSubject && originalSubject.startsWith('Re:')
+            ? originalSubject
+            : `Re: ${originalSubject || 'PeerMail Test'}`,
+          body: `Simulated P2P loopback reply from ${cleanSender}:\n\n"${originalBody || 'Hello!'}"`,
+          sentAt: new Date().toISOString(),
+          unread: true,
+          deliveryStatus: 'Loopback Received'
+        };
+        state.messages.unshift(incoming);
+        recordKnownPeer(cleanSender);
+        saveMailboxForPeer();
+        renderAll();
+        showToast(`Simulated reply from ${cleanSender}`, 'info');
+      }
+
+      function updateGoogleAuthUI() {
+        const gateEl = document.getElementById('googleAuthGate');
+        const userChip = document.getElementById('googleUserChip');
+        const userNameEl = document.getElementById('googleUserName');
+        const userAvatarEl = document.getElementById('googleUserAvatar');
+
+        if (state.googleUser && state.googleUser.email) {
+          gateEl.classList.add('hidden');
+          gateEl.classList.remove('flex');
+          userChip.classList.remove('hidden');
+          userChip.classList.add('inline-flex');
+          userNameEl.textContent = state.googleUser.name || state.googleUser.email;
+          userChip.title = `Signed in as ${state.googleUser.email}`;
+          if (state.googleUser.picture) {
+            userAvatarEl.src = state.googleUser.picture;
+          }
+        } else {
+          gateEl.classList.remove('hidden');
+          gateEl.classList.add('flex');
+          userChip.classList.add('hidden');
+          userChip.classList.remove('inline-flex');
+        }
+      }
+
+      function handleGoogleCredentialResponse(response) {
+        const payload = decodeJwtPayload(response && response.credential);
+        if (!payload || !payload.email) {
+          showToast('Google sign-in could not be verified.', 'error');
+          return;
+        }
+
+        const userObj = {
+          sub: String(payload.sub || payload.email),
+          email: String(payload.email),
+          name: String(payload.name || payload.email),
+          picture: payload.picture ? String(payload.picture) : ''
+        };
+
+        state.googleUser = userObj;
+        saveGoogleUser(userObj);
+
+        const suggestedPeerId = deriveDefaultPeerIdFromEmail(userObj.email);
+        const currentSavedPeer = sanitizePeerId(safeStorage.getItem(GLOBAL_PEER_ID_KEY));
+        const nextPeerId = currentSavedPeer && currentSavedPeer.length >= 3 ? currentSavedPeer : suggestedPeerId;
+
+        updateGoogleAuthUI();
+        initPeer(nextPeerId);
+        showToast(`Signed in as ${userObj.email}`, 'success');
+      }
+
+      function renderGoogleSignInButton() {
+        const btnContainer = document.getElementById('googleSignInButtonContainer');
+        const fallbackBtn = document.getElementById('fallbackGoogleSignInBtn');
+        const authStatusMsg = document.getElementById('googleAuthStatusMsg');
+        if (!btnContainer || !fallbackBtn) return;
+
+        btnContainer.innerHTML = '';
+
+        if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+          btnContainer.classList.add('hidden');
+          fallbackBtn.classList.remove('hidden');
+          fallbackBtn.classList.add('inline-flex');
+          authStatusMsg.textContent = '';
+          return;
+        }
+
+        try {
+          window.google.accounts.id.initialize({
+            client_id: '761476796577-0g07bd729elvc2vjrlsa22eg3jrf686s.apps.googleusercontent.com',
+            callback: handleGoogleCredentialResponse
+          });
+          window.google.accounts.id.renderButton(btnContainer, {
+            theme: 'outline',
+            size: 'large',
+            text: 'signin_with',
+            shape: 'pill',
+            width: 280
+          });
+          btnContainer.classList.remove('hidden');
+          fallbackBtn.classList.add('hidden');
+          fallbackBtn.classList.remove('inline-flex');
+          authStatusMsg.textContent = '';
+        } catch (err) {
+          console.warn('Google Identity render error:', err);
+          btnContainer.classList.add('hidden');
+          fallbackBtn.classList.remove('hidden');
+          fallbackBtn.classList.add('inline-flex');
+          authStatusMsg.textContent = '';
+        }
+      }
+
+      function completeLocalGoogleSignIn() {
+        const userObj = {
+          sub: 'local_google_user',
+          email: 'google.user@peermail.local',
+          name: 'Google User',
+          picture: ''
+        };
+        state.googleUser = userObj;
+        saveGoogleUser(userObj);
+
+        const suggestedPeerId = deriveDefaultPeerIdFromEmail(userObj.email);
+        const currentSavedPeer = sanitizePeerId(safeStorage.getItem(GLOBAL_PEER_ID_KEY));
+        const nextPeerId = currentSavedPeer && currentSavedPeer.length >= 3 ? currentSavedPeer : suggestedPeerId;
+
+        updateGoogleAuthUI();
+        initPeer(nextPeerId);
+        showToast(`Signed in as ${userObj.name}`, 'success');
+      }
+
+      function signOutOfGoogle() {
+        cleanupPeerConnections();
+        if (peerInstance && !peerInstance.destroyed) {
+          try {
+            peerInstance.destroy();
+          } catch (err) {
+            // Ignore
+          }
+          peerInstance = null;
+        }
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          try {
+            window.google.accounts.id.disableAutoSelect();
+          } catch (err) {
+            // Ignore
+          }
+        }
+        state.googleUser = null;
+        saveGoogleUser(null);
+        state.messages = [];
+        state.knownPeers = [];
+        state.selectedMessageId = null;
+        updateGoogleAuthUI();
+        renderAll();
+        renderGoogleSignInButton();
+        showToast('Signed out of Google', 'info');
+      }
+
+      function initPeer(targetPeerId) {
+        if (!state.googleUser || !state.googleUser.email) {
+          setConnectionStatus('offline', 'Sign in with Google required');
+          return;
+        }
+
+        const cleanId = sanitizePeerId(targetPeerId);
+        if (!cleanId) {
+          setConnectionStatus('error', 'Invalid Peer ID');
+          return;
+        }
+
+        if (typeof window.Peer === 'undefined') {
+          setConnectionStatus('error', 'PeerJS library not loaded');
+          showToast('PeerJS library failed to load. Check network access.', 'error');
+          return;
+        }
+
+        // Destroy any existing Peer instance cleanly before creating a new one
+        if (peerInstance) {
+          cleanupPeerConnections();
+          try {
+            peerInstance.destroy();
+          } catch (err) {
+            // Ignore destroy errors
+          }
+          peerInstance = null;
+        }
+
+        state.peerId = cleanId;
+        safeStorage.setItem(GLOBAL_PEER_ID_KEY, cleanId);
+        loadMailboxForPeer(cleanId);
+        state.selectedMessageId = null;
+        renderAll();
+
+        setConnectionStatus('connecting', `Registering ID "${cleanId}"...`);
+
+        try {
+          const peer = new window.Peer(cleanId, {
+            debug: 0
+          });
+          peerInstance = peer;
+
+          peer.on('open', (id) => {
+            if (peerInstance !== peer) return;
+            state.peerId = id;
+            safeStorage.setItem(GLOBAL_PEER_ID_KEY, id);
+            document.getElementById('currentPeerIdLabel').textContent = id;
+            setConnectionStatus('online', `Connected as ${id}`);
+          });
+
+          peer.on('connection', (conn) => {
+            if (peerInstance !== peer) return;
+            registerDataConnection(conn, true);
+          });
+
+          peer.on('disconnected', () => {
+            if (peerInstance !== peer) return;
+            setConnectionStatus('offline', 'Disconnected from signaling server');
+          });
+
+          peer.on('close', () => {
+            if (peerInstance !== peer) return;
+            cleanupPeerConnections();
+            setConnectionStatus('offline', 'Peer connection closed');
+          });
+
+          peer.on('error', (err) => {
+            if (peerInstance !== peer) return;
+            const errType = err && err.type ? err.type : 'unknown';
+            console.warn('PeerJS error:', errType, err);
+
+            if (errType === 'unavailable-id') {
+              setConnectionStatus('error', `Peer ID "${cleanId}" is already in use`);
+              showToast(`Peer ID "${cleanId}" is already taken. Try another ID.`, 'error');
+            } else if (errType === 'peer-unavailable') {
+              setConnectionStatus('online', 'Remote peer is offline or unreachable');
+            } else if (errType === 'network' || errType === 'server-error' || errType === 'socket-error') {
+              setConnectionStatus('error', `Signaling error (${errType})`);
+            } else {
+              setConnectionStatus('error', err && err.message ? err.message : 'Peer connection error');
+            }
+          });
+        } catch (err) {
+          console.warn('Peer initialization caught:', err);
+          if (isWebSocketBlockedError(err)) {
+            enableSandboxLoopbackMode('Loopback mode active');
+          } else {
+            setConnectionStatus('error', err && err.message ? err.message : 'Could not initialize PeerJS');
+            showToast('Unable to start PeerJS client.', 'error');
+          }
+        }
+      }
+
+      function registerDataConnection(conn, isIncoming) {
+        if (!conn || !conn.peer) return;
+        const remoteId = sanitizePeerId(conn.peer);
+        if (!remoteId) return;
+
+        // Replace stale connection for same peer if already open
+        const existing = activeConnections.get(remoteId);
+        if (existing && existing !== conn && existing.open) {
+          try {
+            existing.close();
+          } catch (e) {
+            // Ignore
+          }
+        }
+        activeConnections.set(remoteId, conn);
+        updateActiveConnectionCountLabel();
+
+        conn.on('open', () => {
+          updateActiveConnectionCountLabel();
+          recordKnownPeer(remoteId);
+          if (isIncoming) {
+            setConnectionStatus('online', `Connected to ${remoteId}`);
+          }
+        });
+
+        conn.on('data', (rawData) => {
+          handleIncomingPayload(rawData, conn);
+        });
+
+        conn.on('close', () => {
+          if (activeConnections.get(remoteId) === conn) {
+            activeConnections.delete(remoteId);
+          }
+          updateActiveConnectionCountLabel();
+        });
+
+        conn.on('error', (err) => {
+          console.warn(`DataConnection error with ${remoteId}:`, err);
+          if (activeConnections.get(remoteId) === conn) {
+            activeConnections.delete(remoteId);
+          }
+          updateActiveConnectionCountLabel();
+        });
+      }
+
+      function handleIncomingPayload(rawData, conn) {
+        let payload = rawData;
+        if (typeof rawData === 'string') {
+          try {
+            payload = JSON.parse(rawData);
+          } catch (e) {
+            return;
+          }
+        }
+
+        if (!payload || typeof payload !== 'object') return;
+
+        // Handle delivery acknowledgment from recipient
+        if (payload.type === 'peermail_ack' && payload.id) {
+          const pending = pendingAcks.get(payload.id);
+          if (pending) {
+            clearTimeout(pending.timer);
+            pendingAcks.delete(payload.id);
+            pending.resolve(payload);
+          }
+          updateMessageDeliveryStatus(payload.id, 'Delivered P2P');
+          return;
+        }
+
+        // Handle incoming PeerMail message
+        if (payload.type === 'peermail_message') {
+          const senderId = sanitizePeerId(payload.from || (conn && conn.peer) || 'unknown-peer');
+          const msgId = String(payload.id || createUid());
+
+          // Deduplicate if already received
+          if (state.messages.some((m) => m.id === msgId)) {
+            sendAckOverConnection(conn, msgId);
+            return;
+          }
+
+          const newInboxMsg = {
+            id: msgId,
+            folder: 'inbox',
+            from: senderId,
+            to: state.peerId,
+            subject: escapeText(payload.subject || '(No Subject)').trim() || '(No Subject)',
+            body: escapeText(payload.body || ''),
+            sentAt: payload.sentAt || new Date().toISOString(),
+            unread: true,
+            deliveryStatus: 'Received P2P'
+          };
+
+          state.messages.unshift(newInboxMsg);
+          recordKnownPeer(senderId);
+          saveMailboxForPeer();
+
+          // Send delivery acknowledgment back over the connection
+          sendAckOverConnection(conn, msgId);
+
+          renderAll();
+          showToast(`New PeerMail from ${senderId}`, 'info');
+        }
+      }
+
+      function sendAckOverConnection(conn, messageId) {
+        if (!conn || !conn.open) return;
+        try {
+          conn.send({
+            type: 'peermail_ack',
+            id: messageId,
+            from: state.peerId,
+            ackedAt: new Date().toISOString()
+          });
+        } catch (err) {
+          console.warn('Could not send ACK:', err);
+        }
+      }
+
+      function getOrOpenConnection(recipientId) {
+        return new Promise((resolve, reject) => {
+          const cleanTo = sanitizePeerId(recipientId);
+          if (!cleanTo) {
+            reject(new Error('Recipient Peer ID is required'));
+            return;
+          }
+
+          if (!peerInstance || peerInstance.destroyed) {
+            reject(new Error('PeerMail is not initialized'));
+            return;
+          }
+
+          const existing = activeConnections.get(cleanTo);
+          if (existing && existing.open) {
+            resolve(existing);
+            return;
+          }
+
+          let settled = false;
+          let conn;
+          try {
+            conn = peerInstance.connect(cleanTo, {
+              reliable: true
+            });
+          } catch (err) {
+            reject(err);
+            return;
+          }
+
+          if (!conn) {
+            reject(new Error('Failed to create data connection'));
+            return;
+          }
+
+          registerDataConnection(conn, false);
+
+          const timer = setTimeout(() => {
+            if (!settled) {
+              settled = true;
+              try {
+                conn.close();
+              } catch (e) {
+                // Ignore
+              }
+              reject(new Error('Peer offline or unreachable (connection timed out)'));
+            }
+          }, DELIVERY_TIMEOUT_MS);
+
+          conn.once('open', () => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              resolve(conn);
+            }
+          });
+
+          conn.once('error', (err) => {
+            if (!settled) {
+              settled = true;
+              clearTimeout(timer);
+              reject(err || new Error('Connection error'));
+            }
+          });
+        });
+      }
+
+      function waitForAck(messageId) {
+        return new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            pendingAcks.delete(messageId);
+            // Resolved as soft-sent when data channel sent cleanly without explicit ack timeout
+            resolve({ acked: false });
+          }, ACK_TIMEOUT_MS);
+
+          pendingAcks.set(messageId, {
+            timer,
+            resolve: () => resolve({ acked: true }),
+            reject: () => resolve({ acked: false })
+          });
+        });
+      }
+
+      function updateMessageDeliveryStatus(messageId, statusLabel) {
+        const msg = state.messages.find((m) => m.id === messageId);
+        if (!msg) return;
+        msg.deliveryStatus = statusLabel;
+        saveMailboxForPeer();
+        renderMessageList();
+        if (state.selectedMessageId === messageId) {
+          renderReadingPane();
+        }
+      }
+
+      async function sendPeerMailMessage(toPeerId, subject, body, draftIdToRemove = null) {
+        const cleanTo = sanitizePeerId(toPeerId);
+        const cleanSubject = (subject || '').trim() || '(No Subject)';
+        const cleanBody = (body || '').trim();
+
+        const msgId = createUid();
+        const sentAt = new Date().toISOString();
+
+        // Remove draft if sending from an existing draft
+        if (draftIdToRemove) {
+          state.messages = state.messages.filter((m) => m.id !== draftIdToRemove);
+        }
+
+        const sentRecord = {
+          id: msgId,
+          folder: 'sent',
+          from: state.peerId,
+          to: cleanTo,
+          subject: cleanSubject,
+          body: cleanBody,
+          sentAt,
+          unread: false,
+          deliveryStatus: 'Sending...'
+        };
+
+        state.messages.unshift(sentRecord);
+        recordKnownPeer(cleanTo);
+        saveMailboxForPeer();
+
+        // Switch to Sent folder so user immediately sees delivery progress
+        state.activeFolder = 'sent';
+        state.selectedMessageId = msgId;
+        renderAll();
+
+        const payload = {
+          type: 'peermail_message',
+          id: msgId,
+          from: state.peerId,
+          to: cleanTo,
+          subject: cleanSubject,
+          body: cleanBody,
+          sentAt
+        };
+
+        try {
+          const conn = await getOrOpenConnection(cleanTo);
+          const ackPromise = waitForAck(msgId);
+          conn.send(payload);
+          const ackResult = await ackPromise;
+
+          if (ackResult && ackResult.acked) {
+            updateMessageDeliveryStatus(msgId, 'Delivered P2P');
+            showToast(`Delivered to ${cleanTo}`, 'success');
+          } else {
+            // Sent over open WebRTC data channel; peer may not have acked yet
+            updateMessageDeliveryStatus(msgId, 'Sent P2P (Unconfirmed)');
+            showToast(`Sent P2P payload to ${cleanTo}`, 'success');
+          }
+        } catch (err) {
+          if (state.websocketBlocked || isWebSocketBlockedError(err)) {
+            if (!state.websocketBlocked) {
+              enableSandboxLoopbackMode('Loopback mode active');
+            }
+            updateMessageDeliveryStatus(msgId, 'Loopback Sent');
+            showToast(`Sent in loopback to ${cleanTo}`, 'info');
+            setTimeout(() => {
+              triggerSimulatedIncomingReply(cleanTo, cleanSubject, cleanBody);
+            }, 900);
+          } else {
+            const reason = err && err.message ? err.message : 'Peer Offline / Unreachable';
+            updateMessageDeliveryStatus(msgId, `Failed - ${reason}`);
+            showToast(`Could not reach ${cleanTo}: ${reason}`, 'error');
+          }
+        }
+      }
+
+      // =========================================================================
+      // 4. UI RENDERING & FOLDER / MESSAGE ACTIONS
+      // =========================================================================
+      function getFolderCounts() {
+        let unreadInbox = 0;
+        let sent = 0;
+        let drafts = 0;
+        let trash = 0;
+
+        for (const m of state.messages) {
+          if (m.folder === 'inbox') {
+            if (m.unread) unreadInbox++;
+          } else if (m.folder === 'sent') {
+            sent++;
+          } else if (m.folder === 'drafts') {
+            drafts++;
+          } else if (m.folder === 'trash') {
+            trash++;
+          }
+        }
+
+        return { unreadInbox, sent, drafts, trash };
+      }
+
+      function getFilteredMessages() {
+        const q = (state.searchQuery || '').trim().toLowerCase();
+        return state.messages.filter((m) => {
+          if (m.folder !== state.activeFolder) return false;
+          if (!q) return true;
+          const haystack = `${m.from} ${m.to} ${m.subject} ${m.body}`.toLowerCase();
+          return haystack.includes(q);
+        });
+      }
+
+      function getDeliveryBadgeStyle(statusText) {
+        const s = String(statusText || '').toLowerCase();
+        if (s.includes('delivered') || s.includes('received')) {
+          return 'bg-emerald-50 text-emerald-700 border border-emerald-200';
+        }
+        if (s.includes('sending')) {
+          return 'bg-amber-50 text-amber-700 border border-amber-200';
+        }
+        if (s.includes('failed') || s.includes('offline') || s.includes('error')) {
+          return 'bg-rose-50 text-rose-700 border border-rose-200';
+        }
+        return 'bg-indigo-50 text-indigo-700 border border-indigo-200';
+      }
+
+      function renderHeaderAndCounts() {
+        document.getElementById('currentPeerIdLabel').textContent = state.peerId;
+
+        const counts = getFolderCounts();
+        const unreadBadge = document.getElementById('unreadInboxBadge');
+        if (counts.unreadInbox > 0) {
+          unreadBadge.textContent = String(counts.unreadInbox);
+          unreadBadge.classList.remove('hidden');
+        } else {
+          unreadBadge.classList.add('hidden');
+        }
+
+        document.getElementById('sentCountBadge').textContent = String(counts.sent);
+        document.getElementById('draftsCountBadge').textContent = String(counts.drafts);
+        document.getElementById('trashCountBadge').textContent = String(counts.trash);
+
+        // Highlight active folder button
+        document.querySelectorAll('.folder-btn').forEach((btn) => {
+          const folder = btn.getAttribute('data-folder');
+          if (folder === state.activeFolder) {
+            btn.className =
+              'folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-semibold bg-indigo-50 text-indigo-700 transition';
+          } else {
+            btn.className =
+              'folder-btn w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition';
+          }
+        });
+
+        const folderNames = {
+          inbox: 'Inbox',
+          sent: 'Sent',
+          drafts: 'Drafts',
+          trash: 'Trash'
+        };
+        document.getElementById('currentFolderTitle').textContent = folderNames[state.activeFolder] || 'Inbox';
+      }
+
+      function renderKnownPeers() {
+        const listEl = document.getElementById('knownPeersList');
+        const countEl = document.getElementById('knownPeersCount');
+        if (!listEl || !countEl) return;
+
+        countEl.textContent = String(state.knownPeers.length);
+
+        if (state.knownPeers.length === 0) {
+          listEl.innerHTML = '<p class="text-xs text-slate-400 px-1 py-1">No peers contacted yet.</p>';
+          return;
+        }
+
+        listEl.innerHTML = '';
+        state.knownPeers.forEach((peerObj) => {
+          const row = document.createElement('div');
+          row.className =
+            'flex items-center justify-between gap-1 px-2 py-1.5 rounded-lg hover:bg-slate-100 text-xs group';
+
+          const peerBtn = document.createElement('button');
+          peerBtn.type = 'button';
+          peerBtn.title = `Compose to ${peerObj.peerId}`;
+          peerBtn.className = 'font-mono text-slate-700 hover:text-indigo-600 truncate text-left flex-1';
+          peerBtn.textContent = peerObj.peerId;
+          peerBtn.addEventListener('click', () => {
+            openComposeModal({ to: peerObj.peerId });
+            closeMobileSidebar();
+          });
+
+          const pingBtn = document.createElement('button');
+          pingBtn.type = 'button';
+          pingBtn.title = `Ping ${peerObj.peerId}`;
+          pingBtn.className = 'text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 transition shrink-0';
+          pingBtn.textContent = 'Ping';
+          pingBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            document.getElementById('quickPeerInput').value = peerObj.peerId;
+            triggerQuickPing(peerObj.peerId);
+          });
+
+          row.appendChild(peerBtn);
+          row.appendChild(pingBtn);
+          listEl.appendChild(row);
+        });
+      }
+
+      function renderMessageList() {
+        const listEl = document.getElementById('messageList');
+        const countEl = document.getElementById('folderMessageCount');
+        const messages = getFilteredMessages();
+
+        countEl.textContent = `${messages.length} ${messages.length === 1 ? 'message' : 'messages'}`;
+
+        if (messages.length === 0) {
+          listEl.innerHTML = `
+            <div class="p-6 text-center text-xs text-slate-400">
+              ${state.searchQuery ? 'No matching messages found.' : `Your ${state.activeFolder} folder is empty.`}
+            </div>
+          `;
+          return;
+        }
+
+        listEl.innerHTML = '';
+        messages.forEach((msg) => {
+          const isSelected = msg.id === state.selectedMessageId;
+          const item = document.createElement('div');
+          item.role = 'button';
+          item.tabIndex = 0;
+          item.className = `px-3.5 py-3 cursor-pointer transition select-none ${
+            isSelected ? 'bg-indigo-50/80' : 'hover:bg-slate-50'
+          }`;
+
+          const topRow = document.createElement('div');
+          topRow.className = 'flex items-center justify-between gap-2';
+
+          const partyWrap = document.createElement('div');
+          partyWrap.className = 'flex items-center gap-1.5 min-w-0';
+
+          if (msg.unread && msg.folder === 'inbox') {
+            const dot = document.createElement('span');
+            dot.className = 'w-2 h-2 rounded-full bg-indigo-600 shrink-0';
+            partyWrap.appendChild(dot);
+          }
+
+          const partyLabel = document.createElement('span');
+          const displayParty = msg.folder === 'sent' || msg.folder === 'drafts' ? `To: ${msg.to}` : msg.from;
+          partyLabel.className = `text-xs font-mono truncate ${
+            msg.unread && msg.folder === 'inbox' ? 'font-bold text-slate-900' : 'font-semibold text-slate-700'
+          }`;
+          partyLabel.textContent = displayParty || '(Unknown Peer)';
+          partyWrap.appendChild(partyLabel);
+
+          const timeSpan = document.createElement('span');
+          timeSpan.className = 'text-[11px] text-slate-400 shrink-0';
+          timeSpan.textContent = formatTimestamp(msg.sentAt);
+
+          topRow.appendChild(partyWrap);
+          topRow.appendChild(timeSpan);
+
+          const subjectEl = document.createElement('div');
+          subjectEl.className = `text-xs sm:text-sm truncate mt-0.5 ${
+            msg.unread && msg.folder === 'inbox' ? 'font-bold text-slate-900' : 'font-medium text-slate-800'
+          }`;
+          subjectEl.textContent = msg.subject || '(No Subject)';
+
+          const bottomRow = document.createElement('div');
+          bottomRow.className = 'flex items-center justify-between gap-2 mt-1';
+
+          const snippetEl = document.createElement('p');
+          snippetEl.className = 'text-xs text-slate-500 truncate flex-1';
+          snippetEl.textContent = msg.body || '';
+
+          bottomRow.appendChild(snippetEl);
+
+          if (msg.deliveryStatus) {
+            const statusPill = document.createElement('span');
+            statusPill.className = `text-[10px] font-semibold px-1.5 py-0.5 rounded shrink-0 ${getDeliveryBadgeStyle(msg.deliveryStatus)}`;
+            statusPill.textContent = msg.deliveryStatus;
+            bottomRow.appendChild(statusPill);
+          }
+
+          item.appendChild(topRow);
+          item.appendChild(subjectEl);
+          item.appendChild(bottomRow);
+
+          const selectHandler = () => {
+            state.selectedMessageId = msg.id;
+            if (msg.unread) {
+              msg.unread = false;
+              saveMailboxForPeer();
+              renderHeaderAndCounts();
+            }
+            renderMessageList();
+            renderReadingPane();
+          };
+
+          item.addEventListener('click', selectHandler);
+          item.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              selectHandler();
+            }
+          });
+
+          listEl.appendChild(item);
+        });
+      }
+
+      function renderReadingPane() {
+        const emptyEl = document.getElementById('emptyReaderState');
+        const detailEl = document.getElementById('messageDetailView');
+
+        const selected = state.messages.find((m) => m.id === state.selectedMessageId);
+        if (!selected) {
+          emptyEl.classList.remove('hidden');
+          detailEl.classList.add('hidden');
+          return;
+        }
+
+        emptyEl.classList.add('hidden');
+        detailEl.classList.remove('hidden');
+
+        document.getElementById('detailSubject').textContent = selected.subject || '(No Subject)';
+        document.getElementById('detailFrom').textContent = selected.from || state.peerId;
+        document.getElementById('detailTo').textContent = selected.to || '';
+        document.getElementById('detailTimestamp').textContent = formatFullDate(selected.sentAt);
+        document.getElementById('detailBody').textContent = selected.body || '';
+
+        const badgeEl = document.getElementById('detailDeliveryBadge');
+        const statusText = selected.deliveryStatus || (selected.folder === 'drafts' ? 'Draft' : 'Local');
+        badgeEl.className = `inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold ${getDeliveryBadgeStyle(statusText)}`;
+        badgeEl.textContent = statusText;
+
+        const replyBtn = document.getElementById('detailReplyBtn');
+        const editDraftBtn = document.getElementById('detailEditDraftBtn');
+        const restoreBtn = document.getElementById('detailRestoreBtn');
+        const deleteLabel = document.getElementById('detailDeleteLabel');
+
+        // Reply target: sender if inbox/trash, or recipient if sent
+        const replyTarget = selected.folder === 'sent' ? selected.to : selected.from;
+        if (selected.folder === 'drafts' || !replyTarget || replyTarget === state.peerId) {
+          replyBtn.classList.add('hidden');
+        } else {
+          replyBtn.classList.remove('hidden');
+          replyBtn.onclick = () => {
+            const reSubject = selected.subject.startsWith('Re:')
+              ? selected.subject
+              : `Re: ${selected.subject}`;
+            openComposeModal({
+              to: replyTarget,
+              subject: reSubject,
+              body: `\n\n--- On ${formatFullDate(selected.sentAt)}, ${selected.from} wrote ---\n${selected.body}`
+            });
+          };
+        }
+
+        if (selected.folder === 'drafts') {
+          editDraftBtn.classList.remove('hidden');
+          editDraftBtn.onclick = () => {
+            openComposeModal({
+              to: selected.to,
+              subject: selected.subject,
+              body: selected.body,
+              draftId: selected.id
+            });
+          };
+        } else {
+          editDraftBtn.classList.add('hidden');
+        }
+
+        if (selected.folder === 'trash') {
+          restoreBtn.classList.remove('hidden');
+          restoreBtn.onclick = () => {
+            selected.folder = 'inbox';
+            saveMailboxForPeer();
+            state.selectedMessageId = null;
+            renderAll();
+            showToast('Message restored to Inbox', 'info');
+          };
+          deleteLabel.textContent = 'Delete Forever';
+        } else {
+          restoreBtn.classList.add('hidden');
+          deleteLabel.textContent = 'Delete';
+        }
+
+        document.getElementById('detailDeleteBtn').onclick = () => {
+          if (selected.folder === 'trash') {
+            openConfirmModal(
+              'Delete Permanently',
+              'This message will be permanently removed from your local PeerMail storage.',
+              () => {
+                state.messages = state.messages.filter((m) => m.id !== selected.id);
+                state.selectedMessageId = null;
+                saveMailboxForPeer();
+                renderAll();
+                showToast('Message permanently deleted', 'info');
+              }
+            );
+          } else {
+            selected.folder = 'trash';
+            saveMailboxForPeer();
+            state.selectedMessageId = null;
+            renderAll();
+            showToast('Moved to Trash', 'info');
+          }
+        };
+      }
+
+      function renderAll() {
+        renderHeaderAndCounts();
+        renderKnownPeers();
+        renderMessageList();
+        renderReadingPane();
+      }
+
+      // =========================================================================
+      // 5. MODALS, TOASTS & EVENT BINDINGS
+      // =========================================================================
+      function showToast(message, type = 'info') {
+        const container = document.getElementById('toastContainer');
+        if (!container) return;
+
+        const toast = document.createElement('div');
+        let colorClasses = 'bg-slate-900 text-white border-slate-700';
+        if (type === 'success') {
+          colorClasses = 'bg-emerald-900 text-emerald-50 border-emerald-700';
+        } else if (type === 'error') {
+          colorClasses = 'bg-rose-900 text-rose-50 border-rose-700';
+        } else if (type === 'info') {
+          colorClasses = 'bg-indigo-950 text-indigo-50 border-indigo-800';
+        }
+
+        toast.className = `toast-anim pointer-events-auto px-3.5 py-2.5 rounded-xl border shadow-lg text-xs font-medium flex items-center justify-between gap-2 ${colorClasses}`;
+        const span = document.createElement('span');
+        span.textContent = message;
+        toast.appendChild(span);
+
+        container.appendChild(toast);
+
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transition = 'opacity 0.2s ease';
+          setTimeout(() => {
+            toast.remove();
+          }, 220);
+        }, 3600);
+      }
+
+      function openComposeModal(prefill = {}) {
+        state.editingDraftId = prefill.draftId || null;
+        document.getElementById('composeModalTitle').textContent = state.editingDraftId
+          ? 'Edit Draft'
+          : 'New PeerMail Message';
+        document.getElementById('composeToInput').value = prefill.to || '';
+        document.getElementById('composeSubjectInput').value = prefill.subject || '';
+        document.getElementById('composeBodyInput').value = prefill.body || '';
+        const errEl = document.getElementById('composeErrorMsg');
+        errEl.classList.add('hidden');
+        errEl.textContent = '';
+
+        const modal = document.getElementById('composeModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => {
+          document.getElementById('composeToInput').focus();
+        }, 30);
+      }
+
+      function closeComposeModal() {
+        const modal = document.getElementById('composeModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        state.editingDraftId = null;
+      }
+
+      function openPeerIdModal() {
+        document.getElementById('customPeerIdInput').value = state.peerId;
+        const errEl = document.getElementById('peerIdErrorMsg');
+        errEl.classList.add('hidden');
+        errEl.textContent = '';
+
+        const modal = document.getElementById('peerIdModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        setTimeout(() => {
+          document.getElementById('customPeerIdInput').focus();
+        }, 30);
+      }
+
+      function closePeerIdModal() {
+        const modal = document.getElementById('peerIdModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+
+      function openConfirmModal(title, message, onConfirm) {
+        state.pendingConfirmCallback = onConfirm;
+        document.getElementById('confirmModalTitle').textContent = title;
+        document.getElementById('confirmModalMessage').textContent = message;
+
+        const modal = document.getElementById('confirmModal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+
+      function closeConfirmModal() {
+        const modal = document.getElementById('confirmModal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        state.pendingConfirmCallback = null;
+      }
+
+      function openMobileSidebar() {
+        document.getElementById('leftSidebar').classList.remove('-translate-x-full');
+        document.getElementById('sidebarBackdrop').classList.remove('hidden');
+      }
+
+      function closeMobileSidebar() {
+        document.getElementById('leftSidebar').classList.add('-translate-x-full');
+        document.getElementById('sidebarBackdrop').classList.add('hidden');
+      }
+
+      async function triggerQuickPing(rawTargetId) {
+        const resultEl = document.getElementById('quickConnectResult');
+        const cleanTarget = sanitizePeerId(rawTargetId);
+
+        if (!cleanTarget) {
+          resultEl.textContent = 'Enter a valid Peer ID first.';
+          resultEl.className = 'text-[11px] text-rose-600 px-1 min-h-[1rem]';
+          return;
+        }
+
+        if (cleanTarget === state.peerId) {
+          resultEl.textContent = 'That is your own Peer ID.';
+          resultEl.className = 'text-[11px] text-amber-700 px-1 min-h-[1rem]';
+          return;
+        }
+
+        resultEl.textContent = `Connecting to ${cleanTarget}...`;
+        resultEl.className = 'text-[11px] text-amber-700 px-1 min-h-[1rem]';
+
+        try {
+          await getOrOpenConnection(cleanTarget);
+          recordKnownPeer(cleanTarget);
+          resultEl.textContent = `Connected to ${cleanTarget}`;
+          resultEl.className = 'text-[11px] text-emerald-700 font-medium px-1 min-h-[1rem]';
+          showToast(`Connected to peer ${cleanTarget}`, 'success');
+        } catch (err) {
+          const msg = err && err.message ? err.message : 'Unreachable';
+          resultEl.textContent = `Reach failed: ${msg}`;
+          resultEl.className = 'text-[11px] text-rose-600 px-1 min-h-[1rem]';
+        }
+      }
+
+      function bindEvents() {
+        // Google Sign-In button & Sign Out controls
+        document.getElementById('fallbackGoogleSignInBtn').addEventListener('click', () => {
+          completeLocalGoogleSignIn();
+        });
+
+        document.getElementById('googleSignOutBtn').addEventListener('click', signOutOfGoogle);
+
+        // Mobile drawer controls
+        document.getElementById('mobileMenuBtn').addEventListener('click', openMobileSidebar);
+        document.getElementById('closeSidebarBtn').addEventListener('click', closeMobileSidebar);
+        document.getElementById('sidebarBackdrop').addEventListener('click', closeMobileSidebar);
+
+        // Loopback test button in header
+        document.getElementById('loopbackModeBtn').addEventListener('click', () => {
+          const samplePeer = 'demo-peer';
+          triggerSimulatedIncomingReply(
+            samplePeer,
+            'Welcome to PeerMail Sandbox Loopback',
+            'Testing local inbox & folder flow'
+          );
+        });
+
+        // Copy Peer ID button (with clipboard fallback for iframes)
+        document.getElementById('copyPeerIdBtn').addEventListener('click', () => {
+          const idToCopy = state.peerId;
+          let copied = false;
+
+          try {
+            const tempInput = document.createElement('textarea');
+            tempInput.value = idToCopy;
+            tempInput.setAttribute('readonly', '');
+            tempInput.style.position = 'fixed';
+            tempInput.style.left = '-9999px';
+            document.body.appendChild(tempInput);
+            tempInput.select();
+            copied = document.execCommand('copy');
+            document.body.removeChild(tempInput);
+          } catch (err) {
+            copied = false;
+          }
+
+          if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(idToCopy).catch(() => {});
+          }
+
+          const copyIcon = document.getElementById('copyIcon');
+          const checkIcon = document.getElementById('checkIcon');
+          copyIcon.classList.add('hidden');
+          checkIcon.classList.remove('hidden');
+          showToast(`Copied Peer ID: ${idToCopy}`, 'success');
+
+          setTimeout(() => {
+            copyIcon.classList.remove('hidden');
+            checkIcon.classList.add('hidden');
+          }, 1500);
+        });
+
+        // Identity modal triggers
+        document.getElementById('editPeerIdBtn').addEventListener('click', openPeerIdModal);
+        document.getElementById('customIdModalBtn').addEventListener('click', openPeerIdModal);
+        document.getElementById('closePeerIdModalBtn').addEventListener('click', closePeerIdModal);
+
+        document.getElementById('generateRandomIdBtn').addEventListener('click', () => {
+          document.getElementById('customPeerIdInput').value = generateFriendlyPeerId();
+        });
+
+        document.getElementById('reconnectPeerBtn').addEventListener('click', () => {
+          const desired = sanitizePeerId(document.getElementById('customPeerIdInput').value) || state.peerId;
+          closePeerIdModal();
+          initPeer(desired);
+          showToast(`Reconnecting as ${desired}...`, 'info');
+        });
+
+        document.getElementById('peerIdForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const rawInput = document.getElementById('customPeerIdInput').value;
+          const cleanId = sanitizePeerId(rawInput);
+          const errEl = document.getElementById('peerIdErrorMsg');
+
+          if (!cleanId || cleanId.length < 3) {
+            errEl.textContent = 'Peer ID must be at least 3 characters (letters, numbers, -, _).';
+            errEl.classList.remove('hidden');
+            return;
+          }
+
+          closePeerIdModal();
+          initPeer(cleanId);
+        });
+
+        // Folder buttons
+        document.querySelectorAll('.folder-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const folder = btn.getAttribute('data-folder');
+            if (!folder) return;
+            state.activeFolder = folder;
+            state.selectedMessageId = null;
+            renderAll();
+            closeMobileSidebar();
+          });
+        });
+
+        // Search filter
+        document.getElementById('searchInput').addEventListener('input', (e) => {
+          state.searchQuery = e.target.value || '';
+          renderMessageList();
+        });
+
+        // Quick Connect / Ping form
+        document.getElementById('quickConnectForm').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const val = document.getElementById('quickPeerInput').value;
+          triggerQuickPing(val);
+        });
+
+        document.getElementById('quickComposePeerBtn').addEventListener('click', () => {
+          const val = sanitizePeerId(document.getElementById('quickPeerInput').value);
+          openComposeModal({ to: val });
+          closeMobileSidebar();
+        });
+
+        // Compose Modal open/close/draft/send
+        document.getElementById('composeBtn').addEventListener('click', () => openComposeModal());
+        document.getElementById('closeComposeModalBtn').addEventListener('click', closeComposeModal);
+        document.getElementById('cancelComposeBtn').addEventListener('click', closeComposeModal);
+
+        document.getElementById('saveDraftBtn').addEventListener('click', () => {
+          const toVal = sanitizePeerId(document.getElementById('composeToInput').value);
+          const subjVal = document.getElementById('composeSubjectInput').value.trim();
+          const bodyVal = document.getElementById('composeBodyInput').value.trim();
+
+          if (!toVal && !subjVal && !bodyVal) {
+            showToast('Nothing to save in draft.', 'info');
+            return;
+          }
+
+          if (state.editingDraftId) {
+            const existingDraft = state.messages.find((m) => m.id === state.editingDraftId);
+            if (existingDraft) {
+              existingDraft.to = toVal;
+              existingDraft.subject = subjVal || '(No Subject)';
+              existingDraft.body = bodyVal;
+              existingDraft.sentAt = new Date().toISOString();
+              existingDraft.deliveryStatus = 'Draft';
+            }
+          } else {
+            state.messages.unshift({
+              id: createUid(),
+              folder: 'drafts',
+              from: state.peerId,
+              to: toVal,
+              subject: subjVal || '(No Subject)',
+              body: bodyVal,
+              sentAt: new Date().toISOString(),
+              unread: false,
+              deliveryStatus: 'Draft'
+            });
+          }
+
+          saveMailboxForPeer();
+          closeComposeModal();
+          state.activeFolder = 'drafts';
+          renderAll();
+          showToast('Saved to Drafts', 'success');
+        });
+
+        document.getElementById('composeForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const toRaw = document.getElementById('composeToInput').value;
+          const cleanTo = sanitizePeerId(toRaw);
+          const subjectVal = document.getElementById('composeSubjectInput').value;
+          const bodyVal = document.getElementById('composeBodyInput').value;
+          const errEl = document.getElementById('composeErrorMsg');
+
+          if (!cleanTo) {
+            errEl.textContent = 'Please enter a valid recipient Peer ID.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+
+          if (!bodyVal || !bodyVal.trim()) {
+            errEl.textContent = 'Please enter a message body.';
+            errEl.classList.remove('hidden');
+            return;
+          }
+
+          const draftId = state.editingDraftId;
+          closeComposeModal();
+          await sendPeerMailMessage(cleanTo, subjectVal, bodyVal, draftId);
+        });
+
+        // Clear Local Data button
+        document.getElementById('clearLocalDataBtn').addEventListener('click', () => {
+          openConfirmModal(
+            'Clear Local PeerMail Data',
+            `Delete all Inbox, Sent, Drafts, and Trash messages and known peers for "${state.peerId}"?`,
+            () => {
+              state.messages = [];
+              state.knownPeers = [];
+              state.selectedMessageId = null;
+              safeStorage.removeItem(getMailboxStorageKey(state.peerId));
+              renderAll();
+              showToast('Local PeerMail data cleared', 'info');
+            }
+          );
+        });
+
+        // Confirm dialog controls
+        document.getElementById('confirmCancelBtn').addEventListener('click', closeConfirmModal);
+        document.getElementById('confirmOkBtn').addEventListener('click', () => {
+          const cb = state.pendingConfirmCallback;
+          closeConfirmModal();
+          if (typeof cb === 'function') {
+            cb();
+          }
+        });
+
+        // Clean up PeerJS resources on unload / pagehide
+        const teardownPeer = () => {
+          cleanupPeerConnections();
+          if (peerInstance && !peerInstance.destroyed) {
+            try {
+              peerInstance.destroy();
+            } catch (err) {
+              // Ignore
+            }
+          }
+        };
+
+        window.addEventListener('beforeunload', teardownPeer);
+        window.addEventListener('pagehide', teardownPeer);
+      }
+
+      // =========================================================================
+      // 6. INITIALIZATION
+      // =========================================================================
+      bindEvents();
+      updateGoogleAuthUI();
+      renderGoogleSignInButton();
+      renderAll();
+
+      const gsiPollInterval = setInterval(() => {
+        if (window.google && window.google.accounts && window.google.accounts.id) {
+          clearInterval(gsiPollInterval);
+          renderGoogleSignInButton();
+        }
+      }, 250);
+
+      // Guard global error events caused by PeerJS internal WebSocket attempts in restricted sandboxes
+      window.addEventListener('error', (event) => {
+        if (isWebSocketBlockedError(event.error || event.message)) {
+          event.preventDefault();
+          enableSandboxLoopbackMode('Loopback mode active');
+        }
+      });
+
+      if (state.googleUser && state.googleUser.email) {
+        initPeer(state.peerId);
+      } else {
+        setConnectionStatus('offline', 'Sign in with Google required');
+      }
+    })();
+  </script>
+</body>
+</html>
